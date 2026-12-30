@@ -239,7 +239,9 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
 9. **LivescoreBet** — `LivescoreBetOddsFeed` exists (gateway-ng `sportsbook/gateway/v1`,
    integration="partial") — check/verify and complete it.
 10. **N1Bet** — registry gives `MultiUOFOddsFeed` whose note says "Adapter stub"; `uof_paths.py` has
-    `https://n1bet.ng/api/ng` entries — verify/complete.
+    `https://n1bet.ng/api/ng` entries. Tested: `n1bet.ng/api/ng/factsCenter/...` returns the SPA
+    HTML (1.4MB), not JSON; a CDP capture of `https://n1bet.ng/` in a fresh tab showed no
+    XHR/fetch/WS within 28s (page may load later / need interaction) — verify/complete.
 11. **MozzartBet** — `MozzartOddsFeed` exists (partial; live-only liveroom GROUP snapshot).
 
 Suggested order: try reachable ones first (surebet247, livescorebet, n1bet, mojabet, bet365, winline)
