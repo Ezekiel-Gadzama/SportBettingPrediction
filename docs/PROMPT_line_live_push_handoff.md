@@ -1,0 +1,195 @@
+# Task: get REAL WebSocket push (browser-free) for the 1xBet-family (Line) live odds
+
+You are continuing work on a browser-free cross-book arbitrage bot on Windows.
+
+## Environment
+
+- Repo: `C:\Users\Ezekiel\PycharmProjects\SportBettingPrediction`
+- Python: `venv\Scripts\python.exe` (Python 3.13)
+- Installed: `curl_cffi 0.17.1`, `websocket-client`, `duckdb`, `selenium`, `msgpack`
+- A Chrome instance is running with a cloned profile and remote debugging on `http://127.0.0.1:9222`
+  (profile dir `.chrome_clone` — Chrome actually uses `.chrome_clone\Default`). It has already passed
+  Cloudflare on melbet.ng / 1xbet.ng / betano.ng and has live match pages open for all Line brands.
+  You can inspect it with CDP (`/json/list`, `/json/version`) and use `Runtime.evaluate` with
+  `awaitPromise` to run fetch inside a page (that passes Cloudflare because it is the browser).
+
+## The bookmakers (Line family)
+
+1xBet (1xbet.ng), 22Bet (22bet.ng), BetWinner (betwinner.ng), PariPesa (paripesa.ng),
+MelBet (melbet.com — note: use melbet.com, NOT melbet.ng; melbet.ng is Cloudflare-gated and is a
+different front-end). They share the same "Line" platform and the same game ids.
+
+## What is already done (verified this session)
+
+All in `sportbetting/feeds/line_feed.py` (454 lines):
+
+- `class LineOddsFeed(OddsFeed)` with `__init__(bookmaker, site_origin)`,
+  `capabilities()`, `match_url(event)`, `_get_game_zip(gid)`, `fetch_market_boards(event)`,
+  `_get_live_game_events(gid)`, `_boards_from_live_groups(...)`, `_boards_from_value(...)`.
+- `line_feed_for(book_id)` maps:
+  `ONEXBET=https://1xbet.ng`, `MELBET=https://melbet.com`, `TWOBET=https://22bet.ng`,
+  `BETWINNER=https://betwinner.ng`, `PARIPESA=https://paripesa.ng`.
+
+### Prematch (working)
+
+`GET <origin>/service-api/LineFeed/GetGameZip?id={gid}&lng=en&isSubGames=true&GroupEvents=true`
+→ `Value.E[]` with `G` (group id), `T` (outcome type), `C` (odds), `P` (line parameter).
+
+`_LINE_MARKETS` mapping (group id → market type → type→outcome key):
+- 1 → 1x2 {1:home, 2:draw, 3:away}
+- 8 → double_chance {4:1x, 5:12, 6:x2}
+- 17 → total_goals {9:over, 10:under} → spec `total` from P
+- 2 → asian_handicap {7:home, 8:away} → spec `hcp` from P
+- 27 → european_handicap {424:home, 425:draw, 426:away} → spec `hcp`
+- 15 → home_total_goals {11:over, 12:under} → spec `total`
+- 62 → away_total_goals {13:over, 14:under} → spec `total`
+
+### Game-id resolution (working)
+
+- `resolve_game_id(home, away)` → scrapes `<origin>/en/line/football` HTML for links of form
+  `/en/line/football/{tournamentId}-{slug}/{gid}-{slug}`; helper `_link_entries(html)` (also handles
+  JSON-escaped `\/` links used by 22bet); `_slug_match(slug, home, away)` fuzzy-matches team names.
+  Caches gid in `_GAME_ID_CACHE`, path in `_GAME_ID_PATH`, negative cache 5 min.
+- `resolve_live_link(home, away)` → scrapes `<origin>/en/live/football/` for the SAME link shape but
+  with `live`; returns `(gid, path)`; caches in `_LIVE_LINK_CACHE`.
+- `match_url(event)` returns the exact live/prematch URL (path can come from any mirror because game
+  ids are shared; paths start with `/en/...` and work on all origins).
+
+### LIVE (NEW — working, via HTTP polling)
+
+`GET <origin>/service-api/main-live-feed/v3/gameEvents?<query>`
+
+Per-origin query strings — **parameter ORDER MATTERS** (reordering ⇒ 400
+`{"type":"feed/InvalidQueryParametersException"}`):
+
+- 1xbet.ng:    `cfView=3&countEvents=250&fcountry=132&gameId={gid}&gr=412&grMode=4&lng=en&marketType=1&ref=159`
+- betwinner.ng:`cfView=3&countEvents=250&fcountry=132&gameId={gid}&gr=526&grMode=4&lng=en&marketType=1&ref=152`
+- 22bet.ng:    `cfView=3&countEvents=250&country=132&fcountry=132&gameId={gid}&gr=243&grMode=4&lng=en_GB&ref=151`
+- paripesa.ng: `cfView=3&countEvents=250&fcountry=132&gameId={gid}&gr=758&grMode=4&lng=en&marketType=1&ref=188`
+- melbet.com:  same as 1xbet (gr=412, ref=159)
+
+Response structure:
+- top-level `eventGroups` = **full-time** markets
+- `subGamesForMainGame[]` = halves/corners subgames (currently ignored)
+- each group: `{groupId, shortGroupId, events: [[{type, cf, parameter?, blocked?}, ...], ...]}`
+  - odds = float `cf`; `blocked: true` outcomes are skipped (suspended)
+  - group 2 (asian handicap): the away `parameter` is the negation of the home one → pair home p
+    with away −p (missing parameter ⇒ 0). `_boards_from_live_groups` does this.
+  - totals groups: group by `parameter` (same value for over and under)
+
+Result: **26 live boards per book** — 1x2 (1), double_chance (1), total_goals (6 lines),
+asian_handicap (5), home_total_goals (4), away_total_goals (4), european_handicap (5).
+
+Verification: `venv\Scripts\python.exe scripts\test_line_live.py` prints 26 boards for each of the
+5 brands (test fixture: live match "Al-Seeb Sports Club" vs "Al-Shabab Barka").
+
+### How the feed is currently consumed
+
+- `sportbetting/streaming.py` → `RealTimeArbEngine`: for feeds with `capabilities().has_websocket_odds`
+  it runs `feed.stream_market_boards(event, max_seconds=...)`; for others it calls
+  `feed.fetch_market_boards(event)` every `http_poll_seconds` (default **8.0s**; was 30s).
+- `LineOddsFeed.capabilities()` has `has_websocket_odds=False` (because WS is Cloudflare-gated).
+
+## The remaining task — the REAL push channel
+
+Find a browser-free way to receive live odds for the Line family over **WebSocket push** (or prove
+impossible and document the best alternative).
+
+### Observed WebSocket endpoints (captured from the Chrome tabs via CDP)
+
+From the MelBet tab (melbet.ng front, which may differ from melbet.com):
+- `wss://siteapi.cvio-digi.com/websocketcreate?brandId=1003`
+  - first client command: `{"Command":"Settings","Data":{"LangCode":"en"}}`
+  - frames are binary (CDP base64), e.g. `AAFpl84CmV3bzwA/5pINCTZPwsMBwsM=`, `zSEBBMA=`
+- `wss://ws.sportfeed-def.com/v3/50cf6697-9dfb-4591-bb33-b36fc4245385/2/2/0/469458243`
+  - systemRID `50cf6697-9dfb-4591-bb33-b36fc4245385`; binary frames
+- other sockets: releasemanagementapi.sportdigi.com (maintenance), widget.me-talk.ru (chat)
+
+For the 1xbet.ng / 22bet.ng / betwinner.ng / paripesa.ng tabs after reload **no WebSocket was seen**
+(22bet only `wss://maxizone.win/playerzone?id=...` = chat widget). They poll
+`/service-api/main-live-feed/v3/gameEvents` every ~2–5s — captured many calls in the CDP capture.
+
+### Cloudflare blocking evidence
+
+- `curl_cffi.requests.WebSocket().connect('wss://siteapi.cvio-digi.com/websocketcreate?brandId=1003',
+  impersonate='chrome')` → `Refused WebSocket upgrade: 403`.
+- curl_cffi HTTP to **melbet.ng** `/service-api/...` → 403 HTML `<title>Just a moment...</title>`
+  (Cloudflare challenge).
+- We dumped all Chrome cookies via CDP to `logs/chrome_cookies.json` (286 cookies incl. `cf_clearance`
+  for melbet.ng, 1xbet.ng, betano.ng) and the real UA (`Chrome/159.0.0.0`); tried curl_cffi Session
+  with those cookies + UA → still 403. Cookie replay does not bypass CF.
+- **melbet.com is NOT CF-gated**: service-api + live pages work via curl_cffi 200 (this is the
+  origin the feed uses for MELBET).
+
+### Alternate feed available browser-free (msgpack)
+
+`api.sportfeed-def.com/v3/InitialFeedService/GetTree/{systemRID}/2/2/NG` → 200, `application/octet-stream`,
+`content-encoding: br`, MessagePack. Decoded with `msgpack.Unpacker(raw=False, strict_map_key=False)`:
+sequence of objects `0`, `1`, `1000`, then a 39-item list (sports) of the shape e.g.
+`[1, 1001, 'Football', 'Football', False, [countries → tournaments → games ...]]`, games like
+`[43405541, 17986398696923582, 10000, 47027, Timestamp(...), False, False, False, False, False, 0, None]`.
+`.../GetBufferedCacheChangesGeneral/{systemRID}/2/2/NG/0` returned 400 on a guess.
+This may be an alternative (non-CF) source for MelBet's feed — worth exploring.
+`ws.sportfeed-def.com` was NOT tested with curl_cffi WebSocket yet — try it: it may be open.
+
+### Suggested angles
+
+1. Try connecting to cvio-digi from curl_cffi `WebSocket` / websocket-client with full browser-like
+   headers (Origin, UA Chrome 159, Sec-Fetch-*, etc.). Find the correct `brandId` for each brand
+   (melbet 1003 known; capture `Network.webSocketCreated` on the other live tabs via CDP to see theirs).
+2. Test whether cvio-digi is really behind Cloudflare bot management or just needs proper upgrade
+   headers/cookies. Try curl_cffi `impersonate` variants (chrome/chrome136/safari) and `extra_fp`.
+3. Try `wss://ws.sportfeed-def.com/v3/{systemRID}/2/2/0/{eventId}` via curl_cffi WebSocket (not
+   CF-protected maybe). Need to decode the binary protocol: get protocol from capture frames.
+4. Decode the sportfeed-def msgpack HTTP protocol (GetTree etc.) and look for a changes/push endpoint.
+5. Note that the site itself polls `gameEvents` every 2-5s. If no push exists for these brands,
+   document that and improve polling (e.g. poll same cadence, conditional requests/deltas) instead.
+
+### Hard constraints
+
+- NEVER compare live odds against prematch (`EventRef.is_live` must be respected).
+- Do not break existing prematch (GetGameZip) or the new live (service-api) coverage.
+- No Selenium/Chrome in the bot runtime path (browser is discovery-only). A browser-free HTTP poll
+  is the acceptable fallback.
+- Must be verified against real endpoints: print board counts per brand.
+- If a WS is found: set `capabilities().has_websocket_odds=True` and implement
+  `stream_market_boards(event, max_seconds)` (see pattern in `sportbetting/feeds/uof_feed.py`,
+  `altenar_feed.py`, `fortebet_feed.py`).
+- Be gentle with request rate: the site itself polls ~2–5s.
+
+## Evidence / files
+
+- `logs/hard_books_push_capture.json` — WS URLs, API list, frames for the 7 opened sites (melbet,
+  1xbet, 22bet, betwinner, paripesa, betano, betpawa)
+- `logs/hard_books_push_capture2.json` — betgr8, surebet247, bcgame
+- `logs/chrome_cookies.json` — cookies + UA from Chrome
+- `scripts/cdp_ws_capture.py`, `cdp_ws_capture2.py`, `cdp_service_api_probe.py`,
+  `cdp_inpage_fetch.py`, `cdp_get_cookies.py`, `cdp_dump_cookies.py`, `cdp_live_feed_probe.py`,
+  `cdp_open_tabs.py` — CDP helpers (port 9222)
+- `scripts/test_line_live.py` — verifies the 5 brands' live service-api (26 boards each)
+- `scripts/probe_line_live_*.py`, `probe_melbet_com_live.py`, `probe_sportfeed_tree*.py` — discovery probes
+- `sportbetting/feeds/base.py` — `OddsFeed` (capabilities, fetch_market_boards,
+  stream_market_boards, match_url, offered_event_ids)
+- `sportbetting/streaming.py` — `RealTimeArbEngine`
+- `Database/Get_data/sportybet_api/odds_socket.py` — `SportyBetSocket` (Socket.IO helper)
+- `docs/BOOKMAKER_WEBSOCKETS.md`
+
+## Appendix — other hard books (context only, not the main ask)
+
+- **BetPawa**: WS `wss://websockets.betpawa.com/rsocket` (RSocket over WebSocket, binary) discovered
+  on the live list page — not decoded; bot currently uses HTTP REST polling.
+- **Betano**: HTTP `/api/match-odds/{slug}/{betanoId}/` only; no WS captured.
+- **BC.Game**: Betby/Sportradar SPT API works browser-free (curl_cffi `impersonate='chrome'`; safari
+  gets 503). Live event: `https://api-k-c7818b61-623.sptpub.com/api/v4/live/brand/2103509236163162112/event/en/{eventId}`
+  → `events[eventId].markets` = `{marketId: {specifier: {outcomeId: {"k": odds}}}}`; market map:
+  1=1x2 (1/2/3), 10=double_chance (9=1X,10=12,11=X2), 18=total_goals (12=over,13=under, specifier
+  like `total=1.5`), 16=handicap (1714=home,1715=away, `hcp=-1.5`), 11=draw_no_bet (4/5),
+  29=both_teams_to_score (74=yes,76=no), 19=home_total, 20=away_total (12/13).
+  NOT yet wired; missing: map our calendar match → BC.Game eventId (live list endpoint unknown —
+  `api/v5/live/brand/{brand}/en/{ts}` only returns version hashes; `api/v1/top/events/...` returns ids).
+- **Betgr8**: WS `wss://ng.v3.push.betgr8.com/socket.io/?EIO=4&transport=websocket` (Socket.IO v4);
+  send `42["SPORT","30:en"]` → returns sports list (`{"id":"20:en","sl":[...]}`). Market push not yet
+  captured (frames after reload only showed SPORT). Match URL: `/ng/event/{league}_{home}_{away}/{id}`.
+- **SureBet247**: sports odds inside iframe `https://sport-iframe.serhjs.xyz/sports/football/events/{slug}-sc-{id}`;
+  main site WS (socket.surebet247.com) is casino-only (`user_win`, `jackpot`).
+- **Ginjabet**: returns "200 Country Blocked".

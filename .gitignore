@@ -1,1 +1,16 @@
 .env
+
+# caches / browser artefacts
+.cache/
+.chrome_clone/
+.selenium_cache/
+.selenium_tmp/
+__pycache__/
+*.pyc
+
+# runtime logs (may contain session cookies)
+logs/
+
+# local databases / runtime data
+Database/Data/arbitrage/
+Database/Data/live_db/
