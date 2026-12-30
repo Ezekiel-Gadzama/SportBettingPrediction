@@ -252,8 +252,16 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
    - event page URL: `/en/sports/football/events/{slug}-{id}`; live: `/en/sports/football/live`.
    - The live list widget call `apg/v0/navigation/sport/widgets/sport-events` requires `context` and
      `entityId` query params (400 validation error otherwise) — capture the full URL for it.
+   - The event page **does render live odds** (e.g. 1.10 / 8.00 / 26.00, "Total Over 1.5 …") after reload,
+     but no XHR carried them: after `Page.reload` the only XHR/fetch were the localization calls +
+     `top-parlays` + `metatags`. So the render source is still unknown.
+   - SSR HTML contains `<script type="qwik/json">` (388 KB, 7547 `objs`). Qwik refs are base-36
+     indices into `objs` (`int('1gk',36)=1892` → `"football"`, `2mw`→`"Al-Jazira Club"`). Decoded
+     state has page config + odds-boost tables only (e.g. {"odd":1.02,"percent":"2%"}) — no running odds.
+     `ctx` (503 entries) has no odds either. (helper: scripts/probe_mojabet_qwik_decode.py,
+     probe_mojabet_qwik_resolve.py; state cached to logs/mojabet_qwik_state.json, logs are gitignored.)
    - OPEN: find the real full-markets endpoint for an event (event-content content is null;
-     top-parlays is only a small subset).
+     top-parlays is only a small subset; Qwik state doesn't hold the odds).
 5. **Blaze** — HTTP 401 (login-gated sportsbook).
 6. **Streetbet/Ilobet** — site connection fails (down / reset).
 7. **Betfair** — 403 (exchange).
