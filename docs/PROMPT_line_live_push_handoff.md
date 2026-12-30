@@ -260,6 +260,11 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
      state has page config + odds-boost tables only (e.g. {"odd":1.02,"percent":"2%"}) — no running odds.
      `ctx` (503 entries) has no odds either. (helper: scripts/probe_mojabet_qwik_decode.py,
      probe_mojabet_qwik_resolve.py; state cached to logs/mojabet_qwik_state.json, logs are gitignored.)
+   - Mojabet's page is controlled by a **Service Worker** `https://mojabet.ng/pm-sw-dextra.js`
+     (`navigator.serviceWorker.controller.scriptURL`), but `Target.getTargets` does NOT list a
+     mojabet service_worker target (dormant) → its network is not visible in page-level Network.
+     Possible hidden source of the rendered odds — try `Target.setAutoAttach` / wake the SW and
+     capture its fetches.
    - OPEN: find the real full-markets endpoint for an event (event-content content is null;
      top-parlays is only a small subset; Qwik state doesn't hold the odds).
 5. **Blaze** — HTTP 401 (login-gated sportsbook).
