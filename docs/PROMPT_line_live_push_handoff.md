@@ -240,8 +240,8 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
    integration="partial") — check/verify and complete it.
 10. **N1Bet** — registry gives `MultiUOFOddsFeed` whose note says "Adapter stub"; `uof_paths.py` has
     `https://n1bet.ng/api/ng` entries. Tested: `n1bet.ng/api/ng/factsCenter/...` returns the SPA
-    HTML (1.4MB), not JSON; a CDP capture of `https://n1bet.ng/` in a fresh tab showed no
-    XHR/fetch/WS within 28s (page may load later / need interaction) — verify/complete.
+    HTML (1.4MB), not JSON; the Chrome tab title is **"Restricted region"** → geo-blocked through the
+    Nigerian VPN. **CAN BE EXCLUDED.**
 11. **MozzartBet** — `MozzartOddsFeed` exists (partial; live-only liveroom GROUP snapshot).
 
 Suggested order: try reachable ones first (surebet247, livescorebet, n1bet, mojabet, bet365, winline)
@@ -261,9 +261,10 @@ SureBet247, BetGr8, and the other `.ng` sites.
 - **Blaze** — HTTP 401 (login-gated)
 - **Streetbet / Ilobet** — connection failure (ERR_CONNECTION_RESET / down)
 - **Betfair** — 403
+- **N1Bet** — browser tab title "Restricted region" (geo-blocked; the factsCenter paths just return the SPA HTML)
 
 **Verified reachable (HTTP 200) with the current (Nigerian VPN) setup — candidates to wire first:**
-`bet365`, `winline`, `mojabet`, `n1bet`, `livescorebet`, `surebet247` (betgr8/bcgame already wired).
+`bet365`, `winline`, `mojabet`, `livescorebet`, `surebet247` (betgr8/bcgame already wired).
 
 Note: after VPN switches the exit IP changes; Cloudflare cookies (cf_clearance) may die — re-open the
 Chrome tabs and re-pass the challenge if you see "Just a moment...".
