@@ -249,7 +249,14 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
    static assets (no XHR). `curl_cffi` GET of the iframe HTML returns 200 (SSR).
 2. **Bet365** — heavily obfuscated (zap); nothing captured.
 3. **Winline** — `Bookmaker.odds_ws_url = wss://wss.winline.ru/data_ng?client=newsite&nb=true`
-   (binary WS; decimal-odds parser not implemented).
+   (binary WS; decimal-odds parser not implemented). Verified reachable: `curl_cffi` GET
+   `https://winline.ru/` → 200 (Russian site, no geo-block text). CDP capture of the home page:
+   only WS is `wss://wss.winline.ru/data_ng?client=newsite&nb=true` (odds presumably binary there);
+   HTTP APIs seen are static-data only (`/api/static-data/settings/desktop`, `/api/v2/getip`,
+   `/api/cls/packs/web-full.json`, `/api/static-data/promo/...`, `/assets/json/market-priorities.json`).
+   `curl_cffi.requests.WebSocket().connect(...)` with Origin/Referer/UA Chrome 159 → **CurlError 35
+   BoringSSL SSL_ERROR_SYSCALL connection closed** (browser connects fine) → fingerprint-gated.
+   Next: decode the browser WS frames (CDP) + mimic headers/fingerprint.
 4. **Mojabet** — APG API needs auth headers (browser sends them; captured via CDP
    `Network.requestWillBeSent` → `request.headers`):
    `X-Api-Key: c6089fae-368f-404e-a54b-e1634f4b8519`,
