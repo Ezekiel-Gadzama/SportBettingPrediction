@@ -1,6 +1,14 @@
-# Task: get REAL WebSocket push (browser-free) for the 1xBet-family (Line) live odds
+# Task: (A) get REAL WebSocket push (browser-free) for the 1xBet-family (Line) live odds,
+#       (B) wire the remaining hard books that are still AttemptOddsFeed
 
 You are continuing work on a browser-free cross-book arbitrage bot on Windows.
+
+This prompt has two parts:
+- PART A (main text below): replace the Line family's HTTP polling with a real WS push.
+- PART B (see the two sections near the end — "STILL UNWIRED" and "VPN / GEO notes"):
+  wire the remaining bookmakers still on `AttemptOddsFeed` (SureBet247, Bet365, Winline, Mojabet,
+  Blaze, Streetbet, Betfair, Ginjabet, LivescoreBet, N1Bet, MozzartBet). Sites that cannot be
+  accessed through the Nigerian VPN can be excluded (list at the end).
 
 ## Environment
 
@@ -174,22 +182,87 @@ This may be an alternative (non-CF) source for MelBet's feed — worth exploring
 - `Database/Get_data/sportybet_api/odds_socket.py` — `SportyBetSocket` (Socket.IO helper)
 - `docs/BOOKMAKER_WEBSOCKETS.md`
 
-## Appendix — other hard books (context only, not the main ask)
+## Appendix — other hard books status (as of this commit)
 
-- **BetPawa**: WS `wss://websockets.betpawa.com/rsocket` (RSocket over WebSocket, binary) discovered
-  on the live list page — not decoded; bot currently uses HTTP REST polling.
-- **Betano**: HTTP `/api/match-odds/{slug}/{betanoId}/` only; no WS captured.
-- **BC.Game**: Betby/Sportradar SPT API works browser-free (curl_cffi `impersonate='chrome'`; safari
-  gets 503). Live event: `https://api-k-c7818b61-623.sptpub.com/api/v4/live/brand/2103509236163162112/event/en/{eventId}`
-  → `events[eventId].markets` = `{marketId: {specifier: {outcomeId: {"k": odds}}}}`; market map:
-  1=1x2 (1/2/3), 10=double_chance (9=1X,10=12,11=X2), 18=total_goals (12=over,13=under, specifier
-  like `total=1.5`), 16=handicap (1714=home,1715=away, `hcp=-1.5`), 11=draw_no_bet (4/5),
-  29=both_teams_to_score (74=yes,76=no), 19=home_total, 20=away_total (12/13).
-  NOT yet wired; missing: map our calendar match → BC.Game eventId (live list endpoint unknown —
-  `api/v5/live/brand/{brand}/en/{ts}` only returns version hashes; `api/v1/top/events/...` returns ids).
-- **Betgr8**: WS `wss://ng.v3.push.betgr8.com/socket.io/?EIO=4&transport=websocket` (Socket.IO v4);
-  send `42["SPORT","30:en"]` → returns sports list (`{"id":"20:en","sl":[...]}`). Market push not yet
-  captured (frames after reload only showed SPORT). Match URL: `/ng/event/{league}_{home}_{away}/{id}`.
-- **SureBet247**: sports odds inside iframe `https://sport-iframe.serhjs.xyz/sports/football/events/{slug}-sc-{id}`;
-  main site WS (socket.surebet247.com) is casino-only (`user_win`, `jackpot`).
-- **Ginjabet**: returns "200 Country Blocked".
+### Already wired & verified — do NOT redo
+
+- **BC.Game** → `sportbetting/feeds/bcgame_feed.py` (new). Betby/Sportradar SPT API, browser-free.
+  `curl_cffi` must use `impersonate="chrome"` only (safari/chrome136 get 503 "access blocked").
+  - search: `https://api-k-c7818b61-623.sptpub.com/api/v1/search/query?q={team}&lang=en`
+    → `found[]` entries `type=="match"`, `id`, `strings` (only the matched team), `scheduled` (unix s),
+    `parent_sport_id=="1"` for football.
+  - detail: `/api/v4/live|prematch/brand/2103509236163162112/event/en/{eventId}`
+    → `events[eventId].markets = {marketId: {specifier: {outcomeId: {"k": odds}}}}`.
+  - market map: 1=1x2(1/2/3), 10=double_chance(9=1X,10=12,11=X2), 18=total_goals(12=over,13=under, spec `total=1.5`),
+    16=handicap(1714=home,1715=away, `hcp=-1.5`), 11=draw_no_bet(4/5), 29=btts(74=yes,76=no),
+    19=home_total, 20=away_total(12/13).
+  - verified: **live 22 boards, prematch 36 boards**; match_url built from sport/category/tournament slugs.
+- **BetGr8** → `sportbetting/feeds/betgr8_feed.py` (new). REST + Socket.IO push, browser-free.
+  - api base `https://ng.api.betgr8.com`; live list `/api/sb/pal/live/sport/en/1/1`,
+    prematch tree `/api/sb/pal/sports/en/3`, detail `/api/sb/pal/live/event/en/{id}` or
+    `/api/sb/pal/event/en/{id}`; `E.p.id == "sr:match:<sr_match_id>"` (direct calendar match).
+  - detail `MKT` = market defs, `O` = `{"1_<marketId>": {"<marketId>_<outcomeId>[@line]": {"v": odds}}}`.
+    Template ids: 1=1X2, 10=DC (9=1X,10=12,11=X2), 11=DNB (4/5), 27=BTTS (74/76),
+    17=Total (12=over,13=under, `@line`), 18=Home Total, 19=Away Total, 14=European Handicap (1711/1712/1713).
+  - WS `wss://ng.v3.push.betgr8.com/socket.io/?EIO=4&transport=websocket` via curl_cffi WebSocket:
+    send `40` → `42["SPORT","30:en"]` → `42["GROUPMKT","1:30:en:1"]`;
+    `42["GROUPMKT", {isSnap, E:[events], O:{eventId:{"1_1","1_2","1_3"}}}]` → live 1X2 push (all ~60 live
+    football events). Other markets only via REST detail.
+  - verified: prematch 21 boards, live 15 boards, WS stream yields 1x2 (~1.7 s).
+- **Line family live** → `sportbetting/feeds/line_feed.py` (already described above; 26 boards × 5 brands).
+- **BetPawa** → `betpawa_feed.py` HTTP polling works; WS `wss://websockets.betpawa.com/rsocket`
+  (RSocket over WebSocket, binary) discovered on the live list page — NOT decoded (could be a future push).
+- **Betano** → `betano_feed.py` HTTP (`/api/match-odds/{slug}/{betanoId}/`); no WS captured.
+- Everything else listed in the registry as wired (sportybet, bet9ja, msport, betking, betway,
+  fortebet, nairabet, accessbet, mozzartbet, 1xbet/22bet/melbet/betwinner/paripesa) is implemented.
+
+### STILL UNWIRED — still `AttemptOddsFeed` in `sportbetting/feeds/registry.py`
+
+Goal: discover their real HTTP/WS endpoints (browser network capture via CDP is fine for discovery),
+write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry.py`, verify with real odds.
+
+1. **SureBet247** — sports odds inside iframe
+   `https://sport-iframe.serhjs.xyz/sports/football/events/{slug}-sc-{id}?language=en&currency=ngn&seq=last`
+   (Qwik SSR app, ~530 KB, compressed Qwik state — apiHost/apiKey/WSConnectionUrl are obfuscated
+   references). WS `wss://sport-iframe.serhjs.xyz/crtc` (protocol unknown — maybe Centrifugo;
+   grepping the Qwik build chunks for "crtc" found nothing). Main-site WS
+   `socket.surebet247.com` is casino-only (`user_win`, `jackpot`). Performance entries show only
+   static assets (no XHR). `curl_cffi` GET of the iframe HTML returns 200 (SSR).
+2. **Bet365** — heavily obfuscated (zap); nothing captured.
+3. **Winline** — `Bookmaker.odds_ws_url = wss://wss.winline.ru/data_ng?client=newsite&nb=true`
+   (binary WS; decimal-odds parser not implemented).
+4. **Mojabet** — client-side apg; nothing captured.
+5. **Blaze** — HTTP 401 (login-gated sportsbook).
+6. **Streetbet/Ilobet** — site connection fails (down / reset).
+7. **Betfair** — 403 (exchange).
+8. **Ginjabet** — page title "200 Country Blocked".
+9. **LivescoreBet** — `LivescoreBetOddsFeed` exists (gateway-ng `sportsbook/gateway/v1`,
+   integration="partial") — check/verify and complete it.
+10. **N1Bet** — registry gives `MultiUOFOddsFeed` whose note says "Adapter stub"; `uof_paths.py` has
+    `https://n1bet.ng/api/ng` entries — verify/complete.
+11. **MozzartBet** — `MozzartOddsFeed` exists (partial; live-only liveroom GROUP snapshot).
+
+Suggested order: try reachable ones first (surebet247, livescorebet, n1bet, mojabet, bet365, winline)
+with headed Chrome + CDP capture; skip the ones unreachable over the Nigerian VPN (below).
+
+## VPN / GEO notes (read before probing!)
+
+The machine reaches the sites through a **Nigerian VPN** (this is how the Nigerian books are accessed).
+Connectivity was flaky (DNS timeouts) — re-check with a `curl_cffi` GET before probing.
+
+**REQUIRES the Nigerian VPN (keep it ON):** the Nigerian-facing books —
+SportyBet, Bet9ja, BetKing, BetPawa, Betano, MSport, BetWay, AccessBet, NairaBet, ForteBet,
+SureBet247, BetGr8, and the other `.ng` sites.
+
+**CAN BE EXCLUDED — not accessible / blocked through the Nigerian VPN (do NOT spend time):**
+- **Ginjabet** — "200 Country Blocked"
+- **Blaze** — HTTP 401 (login-gated)
+- **Streetbet / Ilobet** — connection failure (ERR_CONNECTION_RESET / down)
+- **Betfair** — 403
+
+**Verified reachable (HTTP 200) with the current (Nigerian VPN) setup — candidates to wire first:**
+`bet365`, `winline`, `mojabet`, `n1bet`, `livescorebet`, `surebet247` (betgr8/bcgame already wired).
+
+Note: after VPN switches the exit IP changes; Cloudflare cookies (cf_clearance) may die — re-open the
+Chrome tabs and re-pass the challenge if you see "Just a moment...".
+
