@@ -229,6 +229,11 @@ This may be an alternative (non-CF) source for MelBet's feed — worth exploring
   suspended/changed at that moment).
 - A short `stream --books bcgame,betgr8` run discovered 74 matches but produced no new ARBs
   (per-feed errors are only logged at DEBUG level: `log.debug(...)` in streaming.py).
+- **Round 33 fix (BC.Game)**: added request throttling (`_SPT_MIN_INTERVAL = 0.35s` between SPT
+  calls), a 45s search cache, early stop after the first query that yields candidates, and skipping
+  the extra detail-verify when there is exactly one candidate → **BC.Game now resolves 14/15 in
+  24.9s** (was 5/15 in 60.6s), board fetch works (5 boards for one late live event; many markets
+  suspended). BetGr8 14/15 in 3.7s (0 boards at that same late moment — suspended).
 
 ### STILL UNWIRED — still `AttemptOddsFeed` in `sportbetting/feeds/registry.py`
 

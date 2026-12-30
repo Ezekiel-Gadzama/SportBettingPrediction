@@ -87,7 +87,20 @@ def _spec_value(raw: str) -> str | None:
     return v or None
 
 
+_SPT_LOCK = threading.Lock()
+_SPT_LAST = [0.0]
+_SPT_MIN_INTERVAL = 0.35
+_SEARCH_CACHE: dict[str, tuple[float, list]] = {}
+_SEARCH_LOCK = threading.Lock()
+
+
 def _get_json(url: str, timeout: float = 25.0) -> dict:
+    # SPT blocks after a burst of requests (503 "access blocked") -> space requests out.
+    with _SPT_LOCK:
+        wait = _SPT_MIN_INTERVAL - (time.time() - _SPT_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        _SPT_LAST[0] = time.time()
     r = creq.get(url, impersonate="chrome", timeout=timeout, headers=_HEADERS)
     if r.status_code != 200:
         raise RuntimeError(f"bcgame HTTP {r.status_code} for {url[:110]}")
@@ -117,12 +130,20 @@ class BCGameOddsFeed(OddsFeed):
     # ------------------------------------------------------------------ #
     @staticmethod
     def _search(q: str) -> list[dict]:
+        now = time.time()
+        with _SEARCH_LOCK:
+            ent = _SEARCH_CACHE.get(q)
+            if ent and now - ent[0] < 45:
+                return ent[1]
         url = f"{_API}/api/v1/search/query?q={quote(q)}&lang=en"
         try:
             j = _get_json(url)
         except Exception:
             return []
-        return j.get("found") or []
+        found = j.get("found") or []
+        with _SEARCH_LOCK:
+            _SEARCH_CACHE[q] = (now, found)
+        return found
 
     def _candidates(self, event: EventRef) -> list[str]:
         out: list[str] = []
@@ -150,6 +171,8 @@ class BCGameOddsFeed(OddsFeed):
                         pass
                 seen.add(eid)
                 out.append(eid)
+            if out:
+                break
         return out
 
     def _verify(self, eid: str, event: EventRef) -> bool:
@@ -171,11 +194,16 @@ class BCGameOddsFeed(OddsFeed):
                 return self._id_cache[key]
             if key in self._neg_at and time.time() - self._neg_at[key] < 300:
                 return None
+            cands = self._candidates(event)[:6]
             eid = None
-            for cand in self._candidates(event)[:6]:
-                if self._verify(cand, event):
-                    eid = cand
-                    break
+            if len(cands) == 1:
+                # name+scheduled already matched -> trust it, avoid an extra detail call
+                eid = cands[0]
+            else:
+                for cand in cands:
+                    if self._verify(cand, event):
+                        eid = cand
+                        break
             self._id_cache[key] = eid
             if not eid:
                 self._neg_at[key] = time.time()
