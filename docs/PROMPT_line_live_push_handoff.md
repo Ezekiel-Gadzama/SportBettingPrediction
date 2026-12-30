@@ -263,8 +263,11 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
    - Mojabet's page is controlled by a **Service Worker** `https://mojabet.ng/pm-sw-dextra.js`
      (`navigator.serviceWorker.controller.scriptURL`), but `Target.getTargets` does NOT list a
      mojabet service_worker target (dormant) → its network is not visible in page-level Network.
-     Possible hidden source of the rendered odds — try `Target.setAutoAttach` / wake the SW and
-     capture its fetches.
+     Tried `Target.setAutoAttach` (flatten) + reload: the SW session did attach
+     (`service_worker | https://mojabet.ng/pm-sw-dextra.js`) but recorded **no** requests;
+     the page session's 179 requests were the same asset/localization/top-parlays calls as before.
+     Also: the SSR HTML (curl) has NO odds values (no "1.10"/"8.00"/"26.00" anywhere).
+     So the rendered odds source is still unknown.
    - OPEN: find the real full-markets endpoint for an event (event-content content is null;
      top-parlays is only a small subset; Qwik state doesn't hold the odds).
 5. **Blaze** — HTTP 401 (login-gated sportsbook).
