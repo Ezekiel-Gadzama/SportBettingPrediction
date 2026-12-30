@@ -132,9 +132,9 @@ class RealTimeArbEngine:
         while not self._stop.is_set():
             try:
                 batch = feed.fetch_market_boards(event)
-                if batch:
-                    self._put(event, bid, batch)
+                self._put(event, bid, batch)
             except Exception as e:
+                self._put(event, bid, [])
                 log.debug("%s http poll error %s: %s", bid.value, event.sr_match_id, str(e)[:80])
             self._stop.wait(self.http_poll_seconds)
 

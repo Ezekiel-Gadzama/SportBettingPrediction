@@ -174,7 +174,7 @@ def resolve_live_link(home: str, away: str) -> tuple[str, str] | None:
     """(gid, path) for a LIVE fixture, using the live football page (any mirror)."""
     key = (_slug(home), _slug(away))
     with _LIVE_LINK_LOCK:
-        if key in _LIVE_LINK_CACHE:
+        if _LIVE_LINK_CACHE.get(key):
             return _LIVE_LINK_CACHE[key]
         if key in _LIVE_LINK_NEG_AT and time.time() - _LIVE_LINK_NEG_AT[key] < 300:
             return None
@@ -187,8 +187,10 @@ def resolve_live_link(home: str, away: str) -> tuple[str, str] | None:
                 res = None
             if res:
                 break
-        _LIVE_LINK_CACHE[key] = res
-        if not res:
+        if res:
+            _LIVE_LINK_CACHE[key] = res
+            _LIVE_LINK_NEG_AT.pop(key, None)
+        else:
             _LIVE_LINK_NEG_AT[key] = time.time()
         return res
 
@@ -203,7 +205,7 @@ def resolve_game_id(home: str, away: str) -> str | None:
     """
     key = (_slug(home), _slug(away))
     with _GAME_ID_LOCK:
-        if key in _GAME_ID_CACHE:
+        if _GAME_ID_CACHE.get(key):
             return _GAME_ID_CACHE[key]
         if key in _GAME_ID_NEG_AT and time.time() - _GAME_ID_NEG_AT[key] < 300:
             return None
@@ -218,8 +220,10 @@ def resolve_game_id(home: str, away: str) -> str | None:
                 gid, lpath = res
                 _GAME_ID_PATH[key] = lpath
                 break
-        _GAME_ID_CACHE[key] = gid
-        if not gid:
+        if gid:
+            _GAME_ID_CACHE[key] = gid
+            _GAME_ID_NEG_AT.pop(key, None)
+        else:
             _GAME_ID_NEG_AT[key] = time.time()
         return gid
 
@@ -232,12 +236,9 @@ class LineOddsFeed(OddsFeed):
     def capabilities(self) -> FeedCapabilities:
         return FeedCapabilities(
             has_http_snapshot=True,
-            # siteapi.cvio-digi.com WS is Cloudflare-gated (403 browser-free),
-            # so push is unavailable — HTTP polling only (prematch GetGameZip +
-            # live service-api main-live-feed).
             has_websocket_odds=False,
             integration="full",
-            notes=f"LineFeed GetGameZip @ {self.origin} + live service-api (1X2/DC/totals/handicap)",
+            notes=f"LineFeed GetGameZip @ {self.origin} + live gameEvents poll (no browser-free odds push)",
         )
 
     def match_url(self, event: EventRef) -> str | None:
