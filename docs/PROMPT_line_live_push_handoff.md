@@ -231,7 +231,29 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
 2. **Bet365** — heavily obfuscated (zap); nothing captured.
 3. **Winline** — `Bookmaker.odds_ws_url = wss://wss.winline.ru/data_ng?client=newsite&nb=true`
    (binary WS; decimal-odds parser not implemented).
-4. **Mojabet** — client-side apg; nothing captured.
+4. **Mojabet** — APG API needs auth headers (browser sends them; captured via CDP
+   `Network.requestWillBeSent` → `request.headers`):
+   `X-Api-Key: c6089fae-368f-404e-a54b-e1634f4b8519`,
+   `X-Application-Id: fef7252f-e97f-4375-85f8-cf649572b99e`, `X-Host: mojabet.ng`,
+   `X-Timezone: Europe/Moscow`, `X-Language: en`, `X-Channel: MOBILE_WEB`,
+   `X-Platform: web-mobile`, `Content-Type: application/json`, `Origin: https://mojabet.ng`.
+   Without them every `/apg/...` call → 400 `{"error":{"code":"BadRequest","message":"Missing API key"}}`.
+   With them:
+   - `GET /apg/v0/navigation/sport/widgets/event-content?eventId=20503890` → 200 `{payload:{event:{…}}}` but `content: null`.
+   - `GET /apg/v0/navigation/sport/widgets/event-scoreboard?widgetId=…&eventId=…` → 200, event scoreboard only.
+   - `GET /apg/v0/widgets/v1/widgets/{uuid}` → widget configs (e.g. Sportsbook Menu).
+   - `GET /apg/v0/navigation/sport/widgets/top-parlays?widgetId=0e0a1bae-47d0-4e7e-a3ef-a645112f27d1&itemId=474bb9c5-5448-4a6c-85e2-e8ab77d26f3c&context=event&entityIds=20503890`
+     → 200, `payload` = 4 parity/top-market groups mixing several events, `{key:{eventId,marketType,period,values,outcomeType}, odd:110, marketName:"Full-time result", outcomeName:"Al-Jazira Club", event:{…}}`
+     (odd = odds*100; e.g. 110 → 1.10). NOT the full event markets — small top-parlay subset only.
+   - `q-data.json` (Qwik SSR data, 200 browser-free) has page config only, no odds.
+   - q-data widget UUIDs include `0e0a1bae…` = "Event Markets(Fastbook only)" (ContextEventMarkets),
+     `5806c59d…` = "Event's Content" (EventContent), `aee7fa10…` = "Related Events".
+   - WS `wss://mojabet.ng/fpapi/ws/collect` is a fingerprint collector — NOT odds.
+   - event page URL: `/en/sports/football/events/{slug}-{id}`; live: `/en/sports/football/live`.
+   - The live list widget call `apg/v0/navigation/sport/widgets/sport-events` requires `context` and
+     `entityId` query params (400 validation error otherwise) — capture the full URL for it.
+   - OPEN: find the real full-markets endpoint for an event (event-content content is null;
+     top-parlays is only a small subset).
 5. **Blaze** — HTTP 401 (login-gated sportsbook).
 6. **Streetbet/Ilobet** — site connection fails (down / reset).
 7. **Betfair** — 403 (exchange).
