@@ -257,6 +257,11 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
    `curl_cffi.requests.WebSocket().connect(...)` with Origin/Referer/UA Chrome 159 → **CurlError 35
    BoringSSL SSL_ERROR_SYSCALL connection closed** (browser connects fine) → fingerprint-gated.
    Next: decode the browser WS frames (CDP) + mimic headers/fingerprint.
+   - Frames are text: client sends commands `lang`, `AA==`, `data`, `WINLINE`, `getdate`;
+     server replies base64 → gzip → a **binary protocol** (length-prefixed strings such as
+     "FullTime"/"RegularTime"/"Итог" + Russian sport names). Not JSON — needs a custom
+     binary decoder (the client JS decoder is in winline.ru/assets/js/main.<hash>.js).
+     (scripts/cdp_winline_frames_decode.py decodes base64+gzip.)
 4. **Mojabet** — APG API needs auth headers (browser sends them; captured via CDP
    `Network.requestWillBeSent` → `request.headers`):
    `X-Api-Key: c6089fae-368f-404e-a54b-e1634f4b8519`,
