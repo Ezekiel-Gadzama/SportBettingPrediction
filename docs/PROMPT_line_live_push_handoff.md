@@ -247,6 +247,10 @@ write an `OddsFeed` (see `sportbetting/feeds/base.py`), register it in `registry
    grepping the Qwik build chunks for "crtc" found nothing). Main-site WS
    `socket.surebet247.com` is casino-only (`user_win`, `jackpot`). Performance entries show only
    static assets (no XHR). `curl_cffi` GET of the iframe HTML returns 200 (SSR).
+   Also tried Qwik q-data endpoints (round 37): `.../{event}/q-data.json` → 200 6.9KB but `odds:0`
+   (page config only); `?q-data.json` → the same 416KB SSR HTML (no team names in it);
+   `...sc-20546918&q-data.json` → 1.68MB landing HTML (no team names). No odds found in the HTML,
+   and the SSR Qwik state doesn't carry the event data either.
 2. **Bet365** — heavily obfuscated (zap); nothing captured.
 3. **Winline** — `Bookmaker.odds_ws_url = wss://wss.winline.ru/data_ng?client=newsite&nb=true`
    (binary WS; decimal-odds parser not implemented). Verified reachable: `curl_cffi` GET
