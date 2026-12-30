@@ -216,6 +216,20 @@ This may be an alternative (non-CF) source for MelBet's feed — worth exploring
 - Everything else listed in the registry as wired (sportybet, bet9ja, msport, betking, betway,
   fortebet, nairabet, accessbet, mozzartbet, 1xbet/22bet/melbet/betwinner/paripesa) is implemented.
 
+### Calendar-level verification (round 32)
+
+`active_football(hours=24, include_live=True)` → 75 events (15 live).
+- **BC.Game**: resolved only **5/15** in 60.6s (search-based, slow). The correct candidate WAS found
+  for the others (e.g. Pwd Bamenda → 2749668843512180759) but the live detail returned
+  `events: {}` → `_verify` fails (BC.Game does not carry a live detail for that event).
+  After the burst of ~40 search/detail requests the SPT API startet returning
+  **503 "access blocked"** → needs throttling/backoff (and `impersonate="chrome"` only).
+- **BetGr8**: resolved **14/15** in 2.4s (index-based, fast); `fetch_market_boards` for the first
+  live calendar event returned **7 boards in 2.5s** (fewer than the 15 earlier — some markets
+  suspended/changed at that moment).
+- A short `stream --books bcgame,betgr8` run discovered 74 matches but produced no new ARBs
+  (per-feed errors are only logged at DEBUG level: `log.debug(...)` in streaming.py).
+
 ### STILL UNWIRED — still `AttemptOddsFeed` in `sportbetting/feeds/registry.py`
 
 Goal: discover their real HTTP/WS endpoints (browser network capture via CDP is fine for discovery),
