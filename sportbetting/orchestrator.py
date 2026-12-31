@@ -128,12 +128,12 @@ class ArbitrageScanner:
             return tmpl.format(sr_id=event.sr_match_id, home=event.home, away=event.away)
         return None
 
-    def _log_opportunity(self, o) -> None:
+    def _log_opportunity(self, o, *, resolve_urls: bool = True) -> None:
         """Full human-readable representation, written to the log + JSONL."""
         books = ", ".join(sorted(b.value for b in o.books_involved))
         legs = "\n".join(
             f"      {leg.bookmaker.value:14s} {leg.outcome_label:24s} @ {leg.decimal_odds:.3f}"
-            f"  {self._match_url(leg.bookmaker, o.event) or ''}"
+            f"  {(self._match_url(leg.bookmaker, o.event) if resolve_urls else '') or ''}"
             for leg in o.legs
         )
         live = "LIVE" if o.event.is_live else "PREMATCH"
@@ -160,7 +160,7 @@ class ArbitrageScanner:
                     "legs": [
                         {"book": leg.bookmaker.value, "outcome": leg.outcome_label,
                          "odds": leg.decimal_odds,
-                         "url": self._match_url(leg.bookmaker, o.event)}
+                         "url": (self._match_url(leg.bookmaker, o.event) if resolve_urls else None)}
                         for leg in o.legs
                     ],
                 }, sort_keys=True) + "\n")
@@ -249,6 +249,7 @@ class ArbitrageScanner:
                 self.store.update_duration(
                     str(e.get("sr_match_id")), str(e.get("board_key")),
                     float(e.get("duration_sec", 0.0)),
+                    detected_at=e.get("first_seen"),
                 )
             except Exception as ex:
                 log.debug("could not update duration: %s", ex)

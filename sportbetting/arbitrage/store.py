@@ -87,13 +87,56 @@ class OpportunityStore:
         )
         return rid
 
-    def update_duration(self, sr_match_id: str, board_key: str, duration_sec: float) -> None:
-        """Set the observed lifetime once an arb has disappeared."""
+    def update_duration(
+        self,
+        sr_match_id: str,
+        board_key: str,
+        duration_sec: float,
+        detected_at: float | None = None,
+    ) -> None:
+        """Set the observed lifetime for one stored opportunity.
+
+        Prefer matching ``detected_at`` so a later reappearance of the same
+        match/market does not overwrite an earlier row.  When ``detected_at``
+        is omitted, update the newest row for that match/market.
+        """
+        if detected_at is not None:
+            row = self.con.execute(
+                "select id from arb_opportunities "
+                "where sr_match_id = ? and board_key = ? "
+                "order by abs(detected_at - ?) asc, id desc limit 1",
+                [sr_match_id, board_key, float(detected_at)],
+            ).fetchone()
+        else:
+            row = self.con.execute(
+                "select id from arb_opportunities "
+                "where sr_match_id = ? and board_key = ? "
+                "order by detected_at desc, id desc limit 1",
+                [sr_match_id, board_key],
+            ).fetchone()
+        if not row:
+            return
         self.con.execute(
-            "update arb_opportunities set duration_sec = ? "
-            "where sr_match_id = ? and board_key = ?",
-            [float(duration_sec), sr_match_id, board_key],
+            "update arb_opportunities set duration_sec = ? where id = ?",
+            [float(duration_sec), int(row[0])],
         )
+
+    def stamp_live_durations(self, active: dict, now: float) -> int:
+        """Write current age onto still-open rows so duration is known before they end."""
+        n = 0
+        for entry in active.values():
+            first_seen = entry.get("first_seen")
+            if first_seen is None:
+                continue
+            age = max(0.0, float(now) - float(first_seen))
+            self.update_duration(
+                str(entry.get("sr_match_id")),
+                str(entry.get("board_key")),
+                age,
+                detected_at=float(first_seen),
+            )
+            n += 1
+        return n
 
     def insert_many(self, opps: list[ArbitrageOpportunity]) -> int:
         n = 0
@@ -107,15 +150,17 @@ class OpportunityStore:
 
     def load_rows(self, *, since_ts: float | None = None, min_duration_sec: float | None = None) -> list[dict]:
         cols = ("id, sr_match_id, board_key, market_type, profit_pct, "
-                "detected_at, books_json, start_ts_ms, duration_sec")
+                "detected_at, books_json, start_ts_ms, duration_sec, is_live")
         where = ""
         params: list = []
         if since_ts is not None:
             where += " where detected_at >= ?"
             params.append(since_ts)
         if min_duration_sec is not None:
+            # Unknown duration is excluded: it must not be treated as lasting
+            # longer than the cutoff.  Strictly greater-than matches "> 10s".
             where += (" and " if where else " where ") + \
-                     "(duration_sec is null or duration_sec >= ?)"
+                     "(duration_sec is not null and duration_sec > ?)"
             params.append(min_duration_sec)
         rows = self.con.execute(
             f"select {cols} from arb_opportunities {where} order by detected_at",
@@ -133,8 +178,26 @@ class OpportunityStore:
                 "books_json": r[6],
                 "start_ts_ms": r[7],
                 "duration_sec": r[8],
+                "is_live": r[9],
             })
         return out
+
+    def mark_live_after_kickoff(self) -> int:
+        """Flip stale prematch tags once kickoff has passed at detection time."""
+        before = int(self.con.execute(
+            "select count(*) from arb_opportunities "
+            "where coalesce(is_live, false) = false "
+            "and start_ts_ms is not null "
+            "and detected_at * 1000.0 >= start_ts_ms"
+        ).fetchone()[0])
+        if before:
+            self.con.execute(
+                "update arb_opportunities set is_live = true "
+                "where coalesce(is_live, false) = false "
+                "and start_ts_ms is not null "
+                "and detected_at * 1000.0 >= start_ts_ms"
+            )
+        return before
 
     def load_books_profits(self) -> list[tuple[frozenset[str], float]]:
         """Aggregate (book set, sum profit_pct) — one count per opportunity."""

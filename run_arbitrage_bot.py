@@ -181,6 +181,7 @@ def cmd_stream(args):
         http_poll_seconds=args.http_poll,
         ws_seconds=args.ws_seconds,
         detect_interval=args.detect_interval,
+        analyze_every_seconds=args.analyze_every,
     )
     n = engine.run(
         duration_hours=args.duration_hours,
@@ -221,6 +222,8 @@ def main():
     p_st.add_argument("--detect-interval", type=float, default=1.0, help="re-detect arbs every N seconds")
     p_st.add_argument("--min-profit", type=float, default=0.1)
     p_st.add_argument("--books", type=str, default="")
+    p_st.add_argument("--analyze-every", type=float, default=900.0,
+                      help="recompute minimum book set every N seconds (default 15 min)")
     p_st.set_defaults(func=cmd_stream)
 
     p_tw = sub.add_parser("test-ws", help="Smoke-test HTTP + websocket per book")
@@ -241,7 +244,7 @@ def main():
     p_an.add_argument("--window-hours", type=float, default=24.0,
                       help="analyze last N hours of data (24, 72, ...)")
     p_an.add_argument("--min-duration", type=float, default=10.0,
-                      help="ignore arbs observed for less than this many seconds")
+                      help="ignore arbs that lasted this many seconds or less")
     p_an.add_argument("--scheduled", action="store_true", default=True,
                       help="respect market lock-up and one bankroll (default)")
     p_an.add_argument("--naive", action="store_true", help="old sum-all-profits model")
